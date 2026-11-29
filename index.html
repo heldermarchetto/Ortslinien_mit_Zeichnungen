@@ -806,10 +806,10 @@ function drawTask(host, t, done) {
   function fotoPhase() {
     pFoto.innerHTML = '';
     const have = ST.fotos[sid], pend = pendGet()[sid];
-    const status = el('div', { class: 'fb ' + (have || pend ? 'info' : ''), html: pend ? '⏳ Dein Foto wartet auf Internet. Es wird automatisch gesendet.' : have ? `✅ Du hast schon ein Foto gesendet (${new Date(have.t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}). Ein neues Foto ersetzt das alte.` : '' });
+    const status = el('div', { class: 'fb ' + (have || pend ? 'info' : ''), html: pend ? '⏳ Dein Foto wartet auf Internet. Es wird automatisch gesendet.' : have ? `✅ Du hast schon ein Foto gesendet (${new Date(have.t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}). ${fotoHinweis(sid)}` : '' });
     const inp = el('input', { type: 'file', accept: 'image/*', capture: 'environment', style: 'display:none' });
     const shot = el('div', { class: 'shot' }), fb2 = el('div', { class: 'fb' });
-    const take = el('button', { class: 'btn', html: '📷 Foto aufnehmen' });
+    const take = el('button', { class: 'btn' + (fotoSeiten(sid) ? ' sec' : ''), html: fotoSeiten(sid) && fotoSeiten(sid) < FOTO_MAXP ? FOTO_MEHR : '📷 Foto aufnehmen' });
     const send = el('button', { class: 'btn', html: '⬆️ Foto senden', hidden: '' });
     let data = null;
     take.addEventListener('click', () => inp.click());
@@ -824,16 +824,19 @@ function drawTask(host, t, done) {
     send.addEventListener('click', async () => {
       if (!data) return; send.disabled = take.disabled = true;
       fb2.className = 'fb info'; fb2.innerHTML = '⏳ Das Foto wird gesendet …';
-      const r = await sendFoto(sid, data);
+      if (fotoSeiten(sid) >= FOTO_MAXP) { fb2.className = 'fb err'; fb2.innerHTML = 'Höchstens ' + FOTO_MAXP + ' Seiten.'; send.disabled = take.disabled = false; return; }
+    const erste = !fotoSeiten(sid);
+    const r = await sendFoto(fotoNaechster(sid), data);
       send.disabled = take.disabled = false;
       if (r === 'ok' || r === 'local') {
         send.hidden = true; data = null; upd();
         fb2.className = 'fb ok'; fb2.innerHTML = r === 'ok' ? '✅ Das Foto ist angekommen. Deine Lehrkraft kann es sehen.' : '✅ Gespeichert. (Diese Seite ist nicht mit dem Server verbunden – das Foto bleibt auf dem Gerät.)';
         status.innerHTML = ''; status.className = 'fb';
-        done(r === 'ok' ? 'Dein Foto ist bei deiner Lehrkraft.' : '', sid + '.2');
+        take.innerHTML = FOTO_MEHR; take.className = 'btn sec'; shot.innerHTML = ''; fb2.innerHTML += ' Steht dein Eintrag auf mehreren Seiten? Tippe auf <b>Weitere Seite fotografieren</b> – dieses Foto bleibt gespeichert.';
+        if (erste) done(r === 'ok' ? 'Dein Foto ist bei deiner Lehrkraft.' : '', sid + '.2');
       } else if (r === 'later') {
         send.hidden = true; data = null;
-        fb2.className = 'fb info'; fb2.innerHTML = '📶 Kein Internet. Das Foto ist gespeichert und wird <b>automatisch gesendet</b>, sobald Internet da ist. Dann bekommst du den Stern.';
+        fb2.className = 'fb info'; fb2.innerHTML = '📶 Kein Internet. Das Foto ist gespeichert und wird <b>automatisch gesendet</b>, sobald Internet da ist. Dann bekommst du den Stern.'; take.innerHTML = FOTO_MEHR; take.className = 'btn sec'; shot.innerHTML = ''; fb2.innerHTML += ' Steht dein Eintrag auf mehreren Seiten? Tippe auf <b>Weitere Seite fotografieren</b> – dieses Foto bleibt gespeichert.';
       } else { fb2.className = 'fb err'; fb2.innerHTML = r; }
     });
     pFoto.append(el('div', { class: 'card', style: 'max-width:760px;margin:0 auto;display:grid;gap:.8rem' },
@@ -862,20 +865,35 @@ function compress(file, max = 1600, q = .72) {
 const pendKey = () => LS + ':fotos:' + String(ST.user.u).toLowerCase();
 function pendGet() { try { return JSON.parse(localStorage.getItem(pendKey())) || {}; } catch (e) { return {}; } }
 function pendSet(m) { try { if (Object.keys(m).length) localStorage.setItem(pendKey(), JSON.stringify(m)); else localStorage.removeItem(pendKey()); return true; } catch (e) { return false; } }
+/* Mehrere Seiten pro Heft-Foto: Seite 1 = KEY, Seite 2 = KEY-2, … – frühere Seiten bleiben erhalten */
+const FOTO_MAXP = 8;
+const fotoBasis = k => String(k).replace(/-(\d{1,2})$/, '');
+function fotoMerken(key, info) {
+  const b = fotoBasis(key), n = key === b ? 1 : +key.slice(b.length + 1), alt = ST.fotos[b];
+  ST.fotos[b] = Object.assign({}, alt || {}, info, { n: Math.max((alt && alt.n) || (alt ? 1 : 0), n) });
+}
+function fotoSeiten(key) {
+  const f = ST.fotos[key]; let n = f ? (f.n || 1) : 0;
+  Object.keys(pendGet()).forEach(k => { if (fotoBasis(k) === key) n = Math.max(n, k === key ? 1 : +k.slice(key.length + 1)); });
+  return n;
+}
+const fotoNaechster = key => { const n = fotoSeiten(key); return n ? key + '-' + (n + 1) : key; };
+const fotoHinweis = key => { const n = fotoSeiten(key); return n ? ` Bisher: <b>${n} ${n === 1 ? 'Seite' : 'Seiten'}</b>. Steht dein Eintrag auf mehreren Seiten? Fotografiere die nächste Seite – die bisherigen Fotos bleiben gespeichert.` : ''; };
+const FOTO_MEHR = '➕ Weitere Seite fotografieren';
 let fotoBusy = false;
 async function sendFoto(key, data) {
-  if (!SERVER_URL) { ST.fotos[key] = { t: Date.now(), lokal: 1 }; save(); return 'local'; }
+  if (!SERVER_URL) { fotoMerken(key, { t: Date.now(), lokal: 1 }); save(); return 'local'; }
   let r = null;
   try { r = await api({ action: 'photo', u: ST.user.u, p: ST.user.pin, app: CONFIG.APP_ID, titel: CONFIG.TITEL, link: PAGE_LINK, key, data, sum: summary() }); } catch (e) { r = null; }
   const m = pendGet();
-  if (r && r.ok) { ST.fotos[key] = { id: r.id, t: Date.now() }; delete m[key]; pendSet(m); save(); return 'ok'; }
+  if (r && r.ok) { fotoMerken(key, { id: r.id, t: Date.now() }); delete m[key]; pendSet(m); save(); return 'ok'; }
   if (r && r.ok === false) return 'Der Server hat das Foto nicht angenommen (' + (r.err || 'Fehler') + '). Frage deine Lehrkraft.';
   m[key] = data; return pendSet(m) ? 'later' : 'Kein Internet – und auf dem Gerät ist kein Platz für das Foto. Versuche es später noch einmal.';
 }
 async function retryFotos() {
   if (!ST || !SERVER_URL || fotoBusy) return; const m = pendGet(), ks = Object.keys(m); if (!ks.length) return;
   fotoBusy = true;
-  try { for (const k of ks) { if (await sendFoto(k, m[k]) === 'ok') award(k + '.2'); else break; } } finally { fotoBusy = false; }
+  try { for (const k of ks) { if (await sendFoto(k, m[k]) === 'ok') award(fotoBasis(k) + '.2'); else break; } } finally { fotoBusy = false; }
 }
 setInterval(retryFotos, 30000);
 window.addEventListener('online', retryFotos);
