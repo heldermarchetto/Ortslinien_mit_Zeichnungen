@@ -832,17 +832,17 @@ function drawTask(host, t, done) {
         send.hidden = true; data = null; upd();
         fb2.className = 'fb ok'; fb2.innerHTML = r === 'ok' ? '✅ Das Foto ist angekommen. Deine Lehrkraft kann es sehen.' : '✅ Gespeichert. (Diese Seite ist nicht mit dem Server verbunden – das Foto bleibt auf dem Gerät.)';
         status.innerHTML = ''; status.className = 'fb';
-        take.innerHTML = FOTO_MEHR; take.className = 'btn sec'; shot.innerHTML = ''; fb2.innerHTML += ' Steht dein Eintrag auf mehreren Seiten? Tippe auf <b>Weitere Seite fotografieren</b> – dieses Foto bleibt gespeichert.';
+        kiStart(sid); take.innerHTML = FOTO_MEHR; take.className = 'btn sec'; shot.innerHTML = ''; fb2.innerHTML += ' Steht dein Eintrag auf mehreren Seiten? Tippe auf <b>Weitere Seite fotografieren</b> – dieses Foto bleibt gespeichert.';
         if (erste) done(r === 'ok' ? 'Dein Foto ist bei deiner Lehrkraft.' : '', sid + '.2');
       } else if (r === 'later') {
         send.hidden = true; data = null;
-        fb2.className = 'fb info'; fb2.innerHTML = '📶 Kein Internet. Das Foto ist gespeichert und wird <b>automatisch gesendet</b>, sobald Internet da ist. Dann bekommst du den Stern.'; take.innerHTML = FOTO_MEHR; take.className = 'btn sec'; shot.innerHTML = ''; fb2.innerHTML += ' Steht dein Eintrag auf mehreren Seiten? Tippe auf <b>Weitere Seite fotografieren</b> – dieses Foto bleibt gespeichert.';
+        fb2.className = 'fb info'; fb2.innerHTML = '📶 Kein Internet. Das Foto ist gespeichert und wird <b>automatisch gesendet</b>, sobald Internet da ist. Dann bekommst du den Stern.'; kiStart(sid); take.innerHTML = FOTO_MEHR; take.className = 'btn sec'; shot.innerHTML = ''; fb2.innerHTML += ' Steht dein Eintrag auf mehreren Seiten? Tippe auf <b>Weitere Seite fotografieren</b> – dieses Foto bleibt gespeichert.';
       } else { fb2.className = 'fb err'; fb2.innerHTML = r; }
     });
     pFoto.append(el('div', { class: 'card', style: 'max-width:760px;margin:0 auto;display:grid;gap:.8rem' },
       el('h3', '📷 Foto von deinem Heft'),
       el('div', { class: 'box', html: T('<b>So machst du ein gutes Foto:</b><ul><li>Lege das Heft <b>flach</b> auf den Tisch.</li><li>Halte das Tablet <b>gerade</b> über das Heft.</li><li>Gutes Licht, <b>kein Schatten</b> auf dem Heft.</li><li>Die <b>ganze</b> Konstruktion ist auf dem Foto.</li></ul><span class="en">Flat book, tablet straight above it, good light, whole drawing visible.</span>') }),
-      status, el('div', { class: 'row' }, take, send), inp, shot, fb2));
+      status, el('div', { class: 'row' }, take, send), inp, shot, fb2, kiBox(sid)));
   }
   upd();
   show('tab');
@@ -865,6 +865,68 @@ function compress(file, max = 1600, q = .72) {
 const pendKey = () => LS + ':fotos:' + String(ST.user.u).toLowerCase();
 function pendGet() { try { return JSON.parse(localStorage.getItem(pendKey())) || {}; } catch (e) { return {}; } }
 function pendSet(m) { try { if (Object.keys(m).length) localStorage.setItem(pendKey(), JSON.stringify(m)); else localStorage.removeItem(pendKey()); return true; } catch (e) { return false; } }
+function kiBereit() { return !!(SERVER_URL && typeof ST !== 'undefined' && ST && ST.user && ST.user.u && ST.user.pin && !ST.user.guest); }
+function kiHolen() { return api({ action: 'ki', u: ST.user.u, p: ST.user.pin, app: CONFIG.APP_ID, titel: CONFIG.TITEL, link: PAGE_LINK }); }
+
+/* ---- KI-Rückmeldung zu Heft-Fotos (Gemini über die Online-Auswertung der Lehrkraft) ----
+   Fragt den Server mit {action:'ki'}. Kennt ein (älterer) Server das nicht, bleibt das Feld einfach unsichtbar. */
+const KI = { aus: false, items: {}, wartet: {}, timer: null, bis: 0 };
+function kiZeit(s) { const m = String(s || '').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})/); return m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]).getTime() : 0; }
+function kiZustand(key) {
+  const it = KI.items[key], w = KI.wartet[key];
+  if (w && (!it || it.status === 'pruefung' || kiZeit(it.zeit) < w - 60000)) {
+    return Date.now() - w > 20 * 60000 ? { s: 'lehrkraft' } : { s: 'pruefung' };
+  }
+  return it ? { s: it.status, g: it.gesamt, t: it.text } : null;
+}
+function kiMalen(d) {
+  if (KI.aus) { d.hidden = true; return; }
+  const z = kiZustand(d.dataset.key);
+  if (!z) { d.hidden = true; return; }
+  const esc2 = t => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const icon = { gut: '✅ Gut gemacht!', teilweise: '🟡 Schon gut – aber noch nicht ganz fertig.', nachbessern: '🔁 Bitte nachbessern.' };
+  let h;
+  if (z.s === 'pruefung') h = '⏳ <b>Dein Foto wird geprüft …</b> Das dauert ein paar Minuten. Du kannst inzwischen weiterarbeiten.';
+  else if (z.s === 'person') h = '📷 Bitte fotografiere <b>nur dein Heft</b> – ohne Personen im Bild.';
+  else if (z.s === 'fertig') h = '<b>' + (icon[z.g] || '') + '</b> ' + esc2(z.t);
+  else h = '👩‍🏫 Deine Lehrkraft schaut sich dein Foto an.';
+  d.hidden = false;
+  d.innerHTML = '<div style="font-size:.8rem;opacity:.75;margin-bottom:.2rem">🤖 Automatische Rückmeldung <span style="opacity:.8">(deine Lehrkraft schaut auch noch drauf · automatic feedback)</span></div>' + h;
+}
+function kiBox(key) {
+  const d = document.createElement('div');
+  d.className = 'kifb'; d.dataset.key = key; d.hidden = true;
+  d.style.cssText = 'background:#EEF4FF;border-left:4px solid #2F6FD0;border-radius:10px;padding:.6rem .8rem;font-size:.95rem;line-height:1.4;color:#1E2A4A';
+  kiMalen(d);
+  return d;
+}
+function kiAlleMalen() { document.querySelectorAll('.kifb').forEach(kiMalen); }
+function kiNoetig() { return Object.keys(KI.wartet).some(k => { const z = kiZustand(k); return z && z.s === 'pruefung'; }) ||
+  Object.keys(KI.items).some(k => KI.items[k].status === 'pruefung'); }
+async function kiLaden() {
+  if (KI.aus || !kiBereit()) return;
+  let r = null;
+  try { r = await kiHolen(); } catch (e) { return; }                 // offline → später nochmal
+  if (!r) return;
+  if (!r.ok) { if (r.err === 'aktion') { KI.aus = true; kiStop(); kiAlleMalen(); } return; }   // Server ohne KI-Funktion
+  KI.items = {};
+  (r.items || []).forEach(x => { KI.items[x.key] = x; });
+  kiAlleMalen();
+  if (!kiNoetig() || Date.now() > KI.bis) kiStop();
+}
+function kiStop() { if (KI.timer) { clearInterval(KI.timer); KI.timer = null; } }
+function kiStart(key) {
+  if (KI.aus) return;
+  KI.wartet[key] = Date.now(); KI.bis = Date.now() + 25 * 60000;
+  kiAlleMalen();
+  if (!KI.timer) KI.timer = setInterval(kiLaden, 30000);
+}
+setTimeout(function kiInit() {
+  if (!kiBereit()) { setTimeout(kiInit, 5000); return; }
+  KI.bis = Date.now() + 25 * 60000;
+  kiLaden().then(() => { if (kiNoetig() && !KI.timer) KI.timer = setInterval(kiLaden, 30000); });
+}, 3000);
+
 /* Mehrere Seiten pro Heft-Foto: Seite 1 = KEY, Seite 2 = KEY-2, … – frühere Seiten bleiben erhalten */
 const FOTO_MAXP = 8;
 const fotoBasis = k => String(k).replace(/-(\d{1,2})$/, '');
